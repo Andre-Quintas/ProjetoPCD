@@ -4,6 +4,8 @@ import iscot.enums.Areas;
 
 public class TemperatureSensorEvent extends SensorEvent {
 
+	private static final long serialVersionUID = 1L;
+
 	private final double temperature;
 	
 	public TemperatureSensorEvent(String eventId, Areas area, double temperature) {

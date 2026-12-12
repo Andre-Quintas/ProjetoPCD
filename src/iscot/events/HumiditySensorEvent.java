@@ -4,6 +4,8 @@ import iscot.enums.Areas;
 
 public class HumiditySensorEvent extends SensorEvent {
 
+	private static final long serialVersionUID = 1L;
+
 	private final double humidity;
 	
 	public HumiditySensorEvent(String eventId, Areas area, double humidity) {

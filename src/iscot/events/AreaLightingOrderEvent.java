@@ -4,6 +4,8 @@ import iscot.enums.Areas;
 
 public class AreaLightingOrderEvent extends HighLevelOrderEvent {
 
+	private static final long serialVersionUID = 1L;
+
 	private final boolean turnOn;
 
 	public AreaLightingOrderEvent(String eventId, Areas area, boolean turnOn) {

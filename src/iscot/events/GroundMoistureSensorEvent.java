@@ -4,6 +4,8 @@ import iscot.enums.Areas;
 
 public class GroundMoistureSensorEvent extends SensorEvent {
 	
+	private static final long serialVersionUID = 1L;
+
 	private final double groundMoisture;
 
 	public GroundMoistureSensorEvent(String eventId, Areas area, double groundMoisture) {
