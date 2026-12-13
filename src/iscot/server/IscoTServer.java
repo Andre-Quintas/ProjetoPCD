@@ -6,16 +6,16 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.util.UUID;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.UUID;
 
-import iscot.enums.Type;
 import iscot.enums.Areas;
+import iscot.enums.Type;
 import iscot.events.Event;
-import iscot.events.RegistrationEvent;
 import iscot.events.HighLevelOrderEvent;
+import iscot.events.RegistrationEvent;
 import iscot.events.SensorEvent;
 
 public final class IscoTServer {
@@ -24,12 +24,11 @@ public final class IscoTServer {
 	private static final int WAIT_PERIOD_MS = 2000;
 	private static long clientSequence = 0;
 	private static final List<ConnectedClient> CLIENTS = new ArrayList<>();
-	
-	// Filas de eventos separadas por tópico 
+
+	// Filas de eventos separadas por tópico
 	private static final TopicQueue SENSOR_TOPIC_QUEUE = new TopicQueue("SENSOR", Type.DECIDER);
 	private static final TopicQueue HIGHLEVEL_TOPIC_QUEUE = new TopicQueue("HIGHLEVEL", Type.ACTUATOR);
-		
-	
+
 	private static class ConnectedClient {
 		final String id;
 		final Areas area;
@@ -48,73 +47,71 @@ public final class IscoTServer {
 			out.flush();
 		}
 	}
-	
-	
+
 	// Gere a fila FIFO de um tópico e coordena o consumo com ModifiedCountdownLatch
-		private static class TopicQueue implements Runnable {
-			private final String topicName;
-			private final Type targetConsumerType;
-			private final LinkedList<Event> queue = new LinkedList<>();
+	private static class TopicQueue implements Runnable {
+		private final String topicName;
+		private final Type targetConsumerType;
+		private final LinkedList<Event> queue = new LinkedList<>();
 
-			TopicQueue(String topicName, Type targetConsumerType) {
-				this.topicName = topicName;
-				this.targetConsumerType = targetConsumerType;
+		TopicQueue(String topicName, Type targetConsumerType) {
+			this.topicName = topicName;
+			this.targetConsumerType = targetConsumerType;
+		}
+
+		public synchronized void publish(Event event) {
+			queue.addLast(event);
+			notifyAll();
+		}
+
+		private synchronized Event peekNextEvent() throws InterruptedException {
+			while (queue.isEmpty()) {
+				wait();
 			}
+			return queue.peekFirst();
+		}
 
-			public synchronized void publish(Event event) {
-				queue.addLast(event);
-				notifyAll();
+		private synchronized void removeHead() {
+			if (!queue.isEmpty()) {
+				queue.removeFirst();
 			}
+		}
 
-			private synchronized Event peekNextEvent() throws InterruptedException {
-				while (queue.isEmpty()) {
-					wait();
-				}
-				return queue.peekFirst();
-			}
+		@Override
+		public void run() {
+			while (true) {
+				try {
+					Event currentEvent = peekNextEvent();
+					Areas eventArea = extractArea(currentEvent);
 
-			private synchronized void removeHead() {
-				if (!queue.isEmpty()) {
-					queue.removeFirst();
-				}
-			}
+					List<ConnectedClient> subscribers = getSubscribers(targetConsumerType, eventArea);
+					if (!subscribers.isEmpty()) {
+						ModifiedCountdownLatch latch = new ModifiedCountdownLatch(subscribers.size());
 
-			@Override
-			public void run() {
-				while (true) {
-					try {
-						Event currentEvent = peekNextEvent();
-						Areas eventArea = extractArea(currentEvent);
-
-						List<ConnectedClient> subscribers = getSubscribers(targetConsumerType, eventArea);
-						if (!subscribers.isEmpty()) {
-							ModifiedCountdownLatch latch = new ModifiedCountdownLatch(subscribers.size());
-
-							for (ConnectedClient client : subscribers) {
-								Thread deliveryThread = new Thread(() -> {
-									try {
-										client.send(currentEvent);
-									} catch (IOException e) {
-										System.err.println("[" + topicName + "] Falha ao enviar evento para " + client.id);
-									} finally {
-										latch.countdown();
-									}
-								});
-								deliveryThread.start();
-							}
-
-							latch.await(WAIT_PERIOD_MS);
+						for (ConnectedClient client : subscribers) {
+							Thread deliveryThread = new Thread(() -> {
+								try {
+									client.send(currentEvent);
+								} catch (IOException e) {
+									System.err.println("[" + topicName + "] Falha ao enviar evento para " + client.id);
+								} finally {
+									latch.countdown();
+								}
+							});
+							deliveryThread.start();
 						}
 
-						removeHead();
-					} catch (InterruptedException e) {
-						Thread.currentThread().interrupt();
-						break;
+						latch.await(WAIT_PERIOD_MS);
 					}
+
+					removeHead();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					break;
 				}
 			}
 		}
-		
+	}
 
 	private IscoTServer() {
 	}
@@ -128,13 +125,11 @@ public final class IscoTServer {
 		if (port < 1 || port > 65535) {
 			throw new IllegalArgumentException("Port must be between 1 and 65535");
 		}
-		
-		
+
 		// Arranca as threads gestoras das filas de cada tópico
 		new Thread(SENSOR_TOPIC_QUEUE, "topic-sensor-dispatcher").start();
 		new Thread(HIGHLEVEL_TOPIC_QUEUE, "topic-highlevel-dispatcher").start();
 
-				
 		try (ServerSocket serverSocket = new ServerSocket(port)) {
 			System.out.println("IscoT server listening on port " + port);
 			while (true) {
@@ -174,12 +169,12 @@ public final class IscoTServer {
 						clientId, request.getArea(), request.getType());
 				output.writeObject(accepted);
 				output.flush();
-				
+
 				currentClient = new ConnectedClient(clientId, request.getArea(), request.getType(), output);
 				synchronized (CLIENTS) {
 					CLIENTS.add(currentClient);
 				}
-				
+
 				System.out.println("Registered client " + clientId + " (" + request.getType()
 						+ ", " + request.getArea() + ")");
 
@@ -201,8 +196,7 @@ public final class IscoTServer {
 			}
 		} catch (IOException e) {
 			System.err.println("Client connection " + sequence + " failed: " + e.getMessage());
-		}
-		finally {
+		} finally {
 			if (currentClient != null) {
 				synchronized (CLIENTS) {
 					CLIENTS.remove(currentClient);
@@ -210,39 +204,35 @@ public final class IscoTServer {
 			}
 		}
 	}
-	
-	
-	private static void routeEvent(Event event) {
-		List<ConnectedClient> snapshot;
-		synchronized (CLIENTS) {
-			snapshot = new ArrayList<>(CLIENTS);
-		}
 
+	private static void routeEvent(Event event) {
 		if (event instanceof SensorEvent) {
-			SensorEvent sensorEvent = (SensorEvent) event;
-			for (ConnectedClient client : snapshot) {
-				if (client.type == Type.DECIDER && client.area == sensorEvent.getArea()) {
-					try {
-						client.send(sensorEvent);
-					} catch (IOException e) {
-						System.err.println("Failed to send sensor event to decider " + client.id);
-					}
-				}
-			}
+			SENSOR_TOPIC_QUEUE.publish(event);
 		} else if (event instanceof HighLevelOrderEvent) {
-			HighLevelOrderEvent orderEvent = (HighLevelOrderEvent) event;
-			for (ConnectedClient client : snapshot) {
-				if (client.type == Type.ACTUATOR && client.area == orderEvent.getArea()) {
-					try {
-						client.send(orderEvent);
-					} catch (IOException e) {
-						System.err.println("Failed to send order to actuator " + client.id);
-					}
-				}
-			}
+			HIGHLEVEL_TOPIC_QUEUE.publish(event);
 		}
 	}
-	
+
+	private static Areas extractArea(Event event) {
+		if (event instanceof SensorEvent) {
+			return ((SensorEvent) event).getArea();
+		} else if (event instanceof HighLevelOrderEvent) {
+			return ((HighLevelOrderEvent) event).getArea();
+		}
+		return null;
+	}
+
+	private static List<ConnectedClient> getSubscribers(Type type, Areas area) {
+		List<ConnectedClient> subscribers = new ArrayList<>();
+		synchronized (CLIENTS) {
+			for (ConnectedClient client : CLIENTS) {
+				if (client.type == type && client.area == area) {
+					subscribers.add(client);
+				}
+			}
+		}
+		return subscribers;
+	}
 
 	private static boolean isSupportedType(Type type) {
 		return type == Type.SENSOR || type == Type.DECIDER || type == Type.ACTUATOR;
