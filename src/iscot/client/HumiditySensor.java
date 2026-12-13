@@ -2,6 +2,9 @@ package iscot.client;
 
 import java.awt.BorderLayout;
 import java.io.IOException;
+import java.net.Socket;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
@@ -11,6 +14,7 @@ import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaIrrigationOrderEvent;
 import iscot.events.HumiditySensorEvent;
+import iscot.events.RegistrationEvent;
 
 public class HumiditySensor {
 
@@ -23,15 +27,32 @@ public class HumiditySensor {
 	 * @throws NumberFormatException 
 	 * @throws InterruptedException 
 	 */
-	public static void main(String[] args) throws NumberFormatException, InterruptedException {
+	public static void main(String[] args) throws NumberFormatException, InterruptedException, IOException, ClassNotFoundException {
 		if(args.length!=3) {
 			System.err.println("Invalid arguments!");
 		}
 		else {
 			// TODO connect to the server
+			
+			// Ler argumentos e ligar ao servidor
+			String host = args[0];
+			int port = Integer.parseInt(args[1]);
 
+			Socket socket = new Socket(host, port);
+			ObjectOutputStream out = new ObjectOutputStream(socket.getOutputStream());
+			out.flush();
+			ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
+			
 			// TODO register with the server
 			Areas area=Areas.valueOf(args[2]);
+			
+			RegistrationEvent regRequest = new RegistrationEvent(null, area, Type.SENSOR);
+			out.writeObject(regRequest);
+			out.flush();
+
+			RegistrationEvent regResponse = (RegistrationEvent) in.readObject();
+			String clientId = regResponse.getEventId();
+			System.out.println("Registado no servidor com ID: " + clientId);
 			
 
 			JFrame janela = new JFrame("Humidade em "+area);
@@ -44,8 +65,18 @@ public class HumiditySensor {
 			SensorControl sensorControl= new SensorControl( "☀", "Humidade - "+area, "%",
 				    0, 100, 1, 50,
 				    valor -> {
-				    	HumiditySensorEvent event = new HumiditySensorEvent(null, area, valor);
-						System.out.println(event);
+				    	// TODO handle change in sensor
+				    	System.out.println("Mudou para:"+valor);
+				    	
+				    	HumiditySensorEvent event = new HumiditySensorEvent(clientId, area, valor);
+				    	try {
+				    		out.writeObject(event);
+							out.flush();
+							System.out.println("Enviado: " + event);
+				    	}
+				    	catch (IOException ex) {
+				    		System.err.println("Erro ao enviar evento: " + ex.getMessage());
+				    	}
 				    });
 			painel.add(sensorControl,BorderLayout.CENTER);
 			janela.setContentPane(painel);

@@ -18,6 +18,8 @@ import iscot.client.gui.VentilatorIcon;
 import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaVentilationOrderEvent;
+import iscot.events.RegistrationEvent;
+
 
 public class Ventilator {
 
@@ -38,14 +40,30 @@ public class Ventilator {
 		else {
 			// TODO connect to server
 			
+			// Ler argumentos e ligar ao servidor
+			String host = args[0];
+			int port = Integer.parseInt(args[1]);
+
+			Socket socket = new Socket(host, port);
+			ObjectOutputStream out = new ObjectOutputStream(socket.getOutputStream());
+			out.flush();
+			ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
+			
 			// TODO register with the server
 			Areas area=Areas.valueOf(args[2]);
+			
+			RegistrationEvent regRequest = new RegistrationEvent(null, area, Type.ACTUATOR);
+			out.writeObject(regRequest);
+			out.flush();
+
+			RegistrationEvent regResponse = (RegistrationEvent) in.readObject();
+			String clientId = regResponse.getEventId();
+			System.out.println("Ventilador registado com ID: " + clientId);
+			
 			
 			JFrame janela = new JFrame("Ventilador em "+area);
 			janela.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
 
-		
-			
 			// Criar os componentes gráficos
 			JPanel painel=new JPanel();
 			painel.setLayout(new BorderLayout());
@@ -69,10 +87,20 @@ public class Ventilator {
 			janela.pack();
 			janela.setVisible(true);
 			
-			Thread.sleep(5000);
-			ventilator.setAtivo(true);
 
 			// TODO: receive and handle messages from server
+			while (true) {
+			    Object msg = in.readObject();
+			    if (msg instanceof AreaVentilationOrderEvent) {
+			        AreaVentilationOrderEvent order = (AreaVentilationOrderEvent) msg;
+			        if (order.getArea() == area) {
+			            // Atualiza o estado gráfico na thread da GUI
+			            javax.swing.SwingUtilities.invokeLater(() -> {
+			                ventilator.setAtivo(order.isTurnOn());
+			            });
+			        }
+			    }
+			}
 			
 			// TODO: for first phase: create an appropriate event hardcoded locally and change the GUI accordingly
 

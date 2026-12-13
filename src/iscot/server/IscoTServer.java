@@ -7,16 +7,43 @@ import java.io.ObjectOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import iscot.enums.Type;
+import iscot.enums.Areas;
 import iscot.events.Event;
 import iscot.events.RegistrationEvent;
+import iscot.events.HighLevelOrderEvent;
+import iscot.events.SensorEvent;
 
 public final class IscoTServer {
 
 	private static final int DEFAULT_PORT = 5000;
-	private static final AtomicLong CLIENT_SEQUENCE = new AtomicLong();
+	private static long clientSequence = 0;
+	private static final List<ConnectedClient> CLIENTS = new ArrayList<>();
+	
+	
+	private static class ConnectedClient {
+		final String id;
+		final Areas area;
+		final Type type;
+		final ObjectOutputStream out;
+
+		ConnectedClient(String id, Areas area, Type type, ObjectOutputStream out) {
+			this.id = id;
+			this.area = area;
+			this.type = type;
+			this.out = out;
+		}
+
+		synchronized void send(Event event) throws IOException {
+			out.writeObject(event);
+			out.flush();
+		}
+	}
+	
 
 	private IscoTServer() {
 	}
@@ -35,7 +62,10 @@ public final class IscoTServer {
 			System.out.println("IscoT server listening on port " + port);
 			while (true) {
 				Socket clientSocket = serverSocket.accept();
-				long sequence = CLIENT_SEQUENCE.incrementAndGet();
+				long sequence;
+				synchronized (IscoTServer.class) {
+					sequence = ++clientSequence;
+				}
 				Thread clientThread = new Thread(
 						() -> handleClient(clientSocket, sequence),
 						"iscot-client-" + sequence);
@@ -45,6 +75,7 @@ public final class IscoTServer {
 	}
 
 	private static void handleClient(Socket socket, long sequence) {
+		ConnectedClient currentClient = null;
 		try (Socket clientSocket = socket;
 				ObjectOutputStream output = new ObjectOutputStream(clientSocket.getOutputStream())) {
 			output.flush();
@@ -66,6 +97,12 @@ public final class IscoTServer {
 						clientId, request.getArea(), request.getType());
 				output.writeObject(accepted);
 				output.flush();
+				
+				currentClient = new ConnectedClient(clientId, request.getArea(), request.getType(), output);
+				synchronized (CLIENTS) {
+					CLIENTS.add(currentClient);
+				}
+				
 				System.out.println("Registered client " + clientId + " (" + request.getType()
 						+ ", " + request.getArea() + ")");
 
@@ -75,7 +112,9 @@ public final class IscoTServer {
 						reject(clientSocket, "Only Event objects can be sent after registration");
 						return;
 					}
+					Event event = (Event) message;
 					System.out.println("Event from " + clientId + ": " + message);
+					routeEvent(event);
 				}
 			} catch (EOFException e) {
 				System.out.println("Client connection closed (connection " + sequence + ")");
@@ -86,7 +125,47 @@ public final class IscoTServer {
 		} catch (IOException e) {
 			System.err.println("Client connection " + sequence + " failed: " + e.getMessage());
 		}
+		finally {
+			if (currentClient != null) {
+				synchronized (CLIENTS) {
+					CLIENTS.remove(currentClient);
+				}
+			}
+		}
 	}
+	
+	
+	private static void routeEvent(Event event) {
+		List<ConnectedClient> snapshot;
+		synchronized (CLIENTS) {
+			snapshot = new ArrayList<>(CLIENTS);
+		}
+
+		if (event instanceof SensorEvent) {
+			SensorEvent sensorEvent = (SensorEvent) event;
+			for (ConnectedClient client : snapshot) {
+				if (client.type == Type.DECIDER && client.area == sensorEvent.getArea()) {
+					try {
+						client.send(sensorEvent);
+					} catch (IOException e) {
+						System.err.println("Failed to send sensor event to decider " + client.id);
+					}
+				}
+			}
+		} else if (event instanceof HighLevelOrderEvent) {
+			HighLevelOrderEvent orderEvent = (HighLevelOrderEvent) event;
+			for (ConnectedClient client : snapshot) {
+				if (client.type == Type.ACTUATOR && client.area == orderEvent.getArea()) {
+					try {
+						client.send(orderEvent);
+					} catch (IOException e) {
+						System.err.println("Failed to send order to actuator " + client.id);
+					}
+				}
+			}
+		}
+	}
+	
 
 	private static boolean isSupportedType(Type type) {
 		return type == Type.SENSOR || type == Type.DECIDER || type == Type.ACTUATOR;
