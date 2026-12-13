@@ -18,6 +18,7 @@ import iscot.enums.AirConditioningMode;
 import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaTemperatureOrderEvent;
+import iscot.events.Event;
 import iscot.events.RegistrationEvent;
 
 
@@ -80,13 +81,17 @@ public class AirConditioner {
 			// TODO: receive and handle messages from server
 			while (true) {
 			    Object msg = in.readObject();
+			    if (!(msg instanceof Event)) {
+                    throw new IOException("Unexpected message from server: " + msg);
+			    }
+			    Event event = (Event) msg;
 			    if (msg instanceof AreaTemperatureOrderEvent) {
 			        AreaTemperatureOrderEvent order = (AreaTemperatureOrderEvent) msg;
 			        if (order.getArea() == area) {
 			            // Atualiza o estado gráfico na thread da GUI
 			        	System.out.println("Ordem recebida: " + order);
 			        	double temp = order.getTemperature();
-			            javax.swing.SwingUtilities.invokeLater(() -> {
+			            ClientAcknowledgements.acknowledgeAfterUiUpdate(out, event, clientId, () -> {
 			            	if (temp < 16 || temp > 30) {
 								ac.setModo(AirConditioningMode.Desligado);
 							} else {
@@ -94,8 +99,10 @@ public class AirConditioner {
 								ac.setModo(temp <= 21 ? AirConditioningMode.Frio : AirConditioningMode.Aquecimento);
 							}
 			            });
+			            continue;
 			        }
 			    }
+			    ClientAcknowledgements.acknowledge(out, event, clientId);
 			}
 			
 			// TODO: for first phase: create an appropriate event hardcoded locally and change the GUI accordingly

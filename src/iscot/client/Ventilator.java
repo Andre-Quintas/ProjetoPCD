@@ -18,6 +18,7 @@ import iscot.client.gui.VentilatorIcon;
 import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaVentilationOrderEvent;
+import iscot.events.Event;
 import iscot.events.RegistrationEvent;
 
 
@@ -91,15 +92,20 @@ public class Ventilator {
 			// TODO: receive and handle messages from server
 			while (true) {
 			    Object msg = in.readObject();
+			    if (!(msg instanceof Event)) {
+                    throw new IOException("Unexpected message from server: " + msg);
+			    }
+			    Event event = (Event) msg;
 			    if (msg instanceof AreaVentilationOrderEvent) {
 			        AreaVentilationOrderEvent order = (AreaVentilationOrderEvent) msg;
 			        if (order.getArea() == area) {
 			            // Atualiza o estado gráfico na thread da GUI
-			            javax.swing.SwingUtilities.invokeLater(() -> {
-			                ventilator.setAtivo(order.isTurnOn());
-			            });
+			            ClientAcknowledgements.acknowledgeAfterUiUpdate(out, event, clientId,
+                            () -> ventilator.setAtivo(order.isTurnOn()));
+			            continue;
 			        }
 			    }
+			    ClientAcknowledgements.acknowledge(out, event, clientId);
 			}
 			
 			// TODO: for first phase: create an appropriate event hardcoded locally and change the GUI accordingly

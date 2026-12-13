@@ -17,6 +17,7 @@ import iscot.client.gui.LightIcon;
 import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaLightingOrderEvent;
+import iscot.events.Event;
 import iscot.events.RegistrationEvent;
 
 
@@ -79,16 +80,21 @@ public class Light {
 			// TODO: receive and handle messages from server
 			while (true) {
 			    Object msg = in.readObject();
+			    if (!(msg instanceof Event)) {
+                    throw new IOException("Unexpected message from server: " + msg);
+			    }
+			    Event event = (Event) msg;
 			    if (msg instanceof AreaLightingOrderEvent) {
 			        AreaLightingOrderEvent order = (AreaLightingOrderEvent) msg;
 			        if (order.getArea() == area) {
 			            // Atualiza o estado gráfico na thread da GUI
 			        	System.out.println("Ordem recebida: " + order);
-			            javax.swing.SwingUtilities.invokeLater(() -> {
-			            	light.setLigada(order.isTurnOn());
-			            });
+			            ClientAcknowledgements.acknowledgeAfterUiUpdate(out, event, clientId,
+                            () -> light.setLigada(order.isTurnOn()));
+			            continue;
 			        }
 			    }
+			    ClientAcknowledgements.acknowledge(out, event, clientId);
 			}
 		}
 	}

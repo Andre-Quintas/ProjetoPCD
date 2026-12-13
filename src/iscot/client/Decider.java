@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.Socket;
+import java.util.UUID;
 
 import iscot.enums.Areas;
 import iscot.enums.Type;
+import iscot.events.Event;
 import iscot.events.AreaIrrigationOrderEvent;
 import iscot.events.AreaLightingOrderEvent;
 import iscot.events.AreaTemperatureOrderEvent;
@@ -45,25 +47,29 @@ public class Decider {
 
 		while (true) {
 			Object msg = in.readObject();
+			if (!(msg instanceof Event)) {
+				throw new IOException("Unexpected message from server: " + msg);
+			}
+			Event consumedEvent = (Event) msg;
 			HighLevelOrderEvent order = null;
 
 			if (msg instanceof HumiditySensorEvent) {
 				HumiditySensorEvent event = (HumiditySensorEvent) msg;
 				System.out.println("Decisor recebeu: " + event);
 				boolean turnOn = event.getHumidity() > 60.0;
-				order = new AreaVentilationOrderEvent(clientId, area, turnOn);
+				order = new AreaVentilationOrderEvent(UUID.randomUUID().toString(), area, turnOn);
 
 			} else if (msg instanceof LightSensorEvent) {
 				LightSensorEvent event = (LightSensorEvent) msg;
 				System.out.println("Decisor recebeu: " + event);
 				boolean turnOn = event.getLight() < 40.0;
-				order = new AreaLightingOrderEvent(clientId, area, turnOn);
+				order = new AreaLightingOrderEvent(UUID.randomUUID().toString(), area, turnOn);
 
 			} else if (msg instanceof GroundMoistureSensorEvent) {
 				GroundMoistureSensorEvent event = (GroundMoistureSensorEvent) msg;
 				System.out.println("Decisor recebeu: " + event);
 				boolean turnOn = event.getGroundMoisture() < 35.0;
-				order = new AreaIrrigationOrderEvent(clientId, area, turnOn);
+				order = new AreaIrrigationOrderEvent(UUID.randomUUID().toString(), area, turnOn);
 
 			} else if (msg instanceof TemperatureSensorEvent) {
 				TemperatureSensorEvent event = (TemperatureSensorEvent) msg;
@@ -77,14 +83,17 @@ public class Decider {
 				} else {
 					targetTemp = -1.0; // Desligado (temperatura confortável)
 				}
-				order = new AreaTemperatureOrderEvent(clientId, area, targetTemp);
+				order = new AreaTemperatureOrderEvent(UUID.randomUUID().toString(), area, targetTemp);
 			}
 
 			if (order != null) {
-				out.writeObject(order);
-				out.flush();
+				synchronized (out) {
+					out.writeObject(order);
+					out.flush();
+				}
 				System.out.println("Decisor enviou ordem: " + order);
 			}
+			ClientAcknowledgements.acknowledge(out, consumedEvent, clientId);
 		}
 	}
 }

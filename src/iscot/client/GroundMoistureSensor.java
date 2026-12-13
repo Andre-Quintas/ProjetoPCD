@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.Socket;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.UUID;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
@@ -68,7 +69,8 @@ public class GroundMoistureSensor {
 				    	// TODO handle change in sensor
 				    	System.out.println("Mudou para:"+valor);
 				    	
-				    	GroundMoistureSensorEvent event = new GroundMoistureSensorEvent(clientId, area, valor);
+                        GroundMoistureSensorEvent event = new GroundMoistureSensorEvent(
+                                UUID.randomUUID().toString(), area, valor);
 				    	try {
 				    		out.writeObject(event);
 							out.flush();

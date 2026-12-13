@@ -1,11 +1,11 @@
 package iscot.server;
 
-public class ModifiedCountdownLatch {
+public class ModifiedCountDownLatch {
 
 	private int count;
 	
 	//Número de clientes por processar o evento
-	public ModifiedCountdownLatch(int count) {
+	public ModifiedCountDownLatch(int count) {
 		this.count = count;
 	}
 	

@@ -17,6 +17,7 @@ import iscot.client.gui.IrrigationIcon;
 import iscot.enums.Areas;
 import iscot.enums.Type;
 import iscot.events.AreaIrrigationOrderEvent;
+import iscot.events.Event;
 import iscot.events.RegistrationEvent;
 
 
@@ -79,16 +80,21 @@ public class Irrigation {
 			// TODO: receive and handle messages from server
 			while (true) {
 			    Object msg = in.readObject();
+			    if (!(msg instanceof Event)) {
+                    throw new IOException("Unexpected message from server: " + msg);
+			    }
+			    Event event = (Event) msg;
 			    if (msg instanceof AreaIrrigationOrderEvent) {
 			        AreaIrrigationOrderEvent order = (AreaIrrigationOrderEvent) msg;
 			        if (order.getArea() == area) {
 			            // Atualiza o estado gráfico na thread da GUI
 			        	System.out.println("Ordem recebida: " + order);
-			            javax.swing.SwingUtilities.invokeLater(() -> {
-			            	irrigation.setAtiva(order.isTurnOn());
-			            });
+			            ClientAcknowledgements.acknowledgeAfterUiUpdate(out, event, clientId,
+                            () -> irrigation.setAtiva(order.isTurnOn()));
+			            continue;
 			        }
 			    }
+			    ClientAcknowledgements.acknowledge(out, event, clientId);
 			}
 		}
 	}

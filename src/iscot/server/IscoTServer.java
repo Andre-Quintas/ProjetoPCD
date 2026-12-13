@@ -7,9 +7,12 @@ import java.io.ObjectOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import iscot.enums.Areas;
 import iscot.enums.Type;
@@ -17,6 +20,7 @@ import iscot.events.Event;
 import iscot.events.HighLevelOrderEvent;
 import iscot.events.RegistrationEvent;
 import iscot.events.SensorEvent;
+import iscot.protocol.ConsumptionAck;
 
 public final class IscoTServer {
 
@@ -24,6 +28,7 @@ public final class IscoTServer {
 	private static final int WAIT_PERIOD_MS = 2000;
 	private static long clientSequence = 0;
 	private static final List<ConnectedClient> CLIENTS = new ArrayList<>();
+	private static final ConcurrentHashMap<String, PendingDelivery> PENDING_DELIVERIES = new ConcurrentHashMap<>();
 
 	// Filas de eventos separadas por tópico
 	private static final TopicQueue SENSOR_TOPIC_QUEUE = new TopicQueue("SENSOR", Type.DECIDER);
@@ -48,7 +53,35 @@ public final class IscoTServer {
 		}
 	}
 
-	// Gere a fila FIFO de um tópico e coordena o consumo com ModifiedCountdownLatch
+	private static class PendingDelivery {
+		private final Set<String> awaitingClientIds = new HashSet<>();
+		private final ModifiedCountDownLatch latch;
+
+		PendingDelivery(List<ConnectedClient> subscribers) {
+			for (ConnectedClient subscriber : subscribers) {
+				awaitingClientIds.add(subscriber.id);
+			}
+			latch = new ModifiedCountDownLatch(awaitingClientIds.size());
+		}
+
+		synchronized boolean acknowledge(String clientId) {
+			if (!awaitingClientIds.remove(clientId)) {
+				return false;
+			}
+			latch.countdown();
+			return true;
+		}
+
+		synchronized int remainingConsumers() {
+			return awaitingClientIds.size();
+		}
+
+		void await(int waitPeriod) throws InterruptedException {
+			latch.await(waitPeriod);
+		}
+	}
+
+	// Gere a fila FIFO de um tópico e coordena o consumo com ModifiedCountDownLatch
 	private static class TopicQueue implements Runnable {
 		private final String topicName;
 		private final Type targetConsumerType;
@@ -83,32 +116,51 @@ public final class IscoTServer {
 				try {
 					Event currentEvent = peekNextEvent();
 					Areas eventArea = extractArea(currentEvent);
-
 					List<ConnectedClient> subscribers = getSubscribers(targetConsumerType, eventArea);
-					if (!subscribers.isEmpty()) {
-						ModifiedCountdownLatch latch = new ModifiedCountdownLatch(subscribers.size());
-
-						for (ConnectedClient client : subscribers) {
-							Thread deliveryThread = new Thread(() -> {
-								try {
-									client.send(currentEvent);
-								} catch (IOException e) {
-									System.err.println("[" + topicName + "] Falha ao enviar evento para " + client.id);
-								} finally {
-									latch.countdown();
-								}
-							});
-							deliveryThread.start();
-						}
-
-						latch.await(WAIT_PERIOD_MS);
+					try {
+						dispatch(currentEvent, subscribers);
+					} finally {
+						removeHead();
 					}
-
-					removeHead();
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 					break;
 				}
+			}
+		}
+
+		private void dispatch(Event event, List<ConnectedClient> subscribers) throws InterruptedException {
+			if (subscribers.isEmpty()) {
+				return;
+			}
+
+			PendingDelivery pendingDelivery = new PendingDelivery(subscribers);
+			if (PENDING_DELIVERIES.putIfAbsent(event.getEventId(), pendingDelivery) != null) {
+				System.err.println("[" + topicName + "] Duplicate pending event ID: " + event.getEventId());
+				return;
+			}
+
+			try {
+				for (ConnectedClient client : subscribers) {
+					Thread deliveryThread = new Thread(() -> {
+						try {
+							client.send(event);
+						} catch (IOException e) {
+							System.err.println("[" + topicName + "] Falha ao enviar evento para " + client.id
+									+ ": " + e.getMessage());
+						}
+					}, "deliver-" + topicName.toLowerCase() + "-" + client.id);
+					deliveryThread.start();
+				}
+
+				pendingDelivery.await(WAIT_PERIOD_MS);
+				if (pendingDelivery.remainingConsumers() > 0) {
+					System.err.println("[" + topicName + "] Timed out waiting for "
+							+ pendingDelivery.remainingConsumers() + " consumer acknowledgement(s) for event "
+							+ event.getEventId());
+				}
+			} finally {
+				PENDING_DELIVERIES.remove(event.getEventId(), pendingDelivery);
 			}
 		}
 	}
@@ -180,11 +232,19 @@ public final class IscoTServer {
 
 				while (true) {
 					Object message = input.readObject();
+					if (message instanceof ConsumptionAck) {
+						handleAcknowledgement((ConsumptionAck) message, currentClient);
+						continue;
+					}
 					if (!(message instanceof Event)) {
-						reject(clientSocket, "Only Event objects can be sent after registration");
+						reject(clientSocket, "Only Event objects and consumption acknowledgements are accepted");
 						return;
 					}
 					Event event = (Event) message;
+					if (event.getEventId() == null || event.getEventId().isEmpty()) {
+						reject(clientSocket, "Published events must have a unique event ID");
+						return;
+					}
 					System.out.println("Event from " + clientId + ": " + message);
 					routeEvent(event);
 				}
@@ -202,6 +262,23 @@ public final class IscoTServer {
 					CLIENTS.remove(currentClient);
 				}
 			}
+		}
+	}
+
+	private static void handleAcknowledgement(ConsumptionAck acknowledgement, ConnectedClient sender) {
+		if (acknowledgement.getEventId() == null || acknowledgement.getEventId().isEmpty()) {
+			reject(sender, "Acknowledgement must include an event ID");
+			return;
+		}
+		if (!sender.id.equals(acknowledgement.getConsumerId())) {
+			reject(sender, "Acknowledgement consumer ID does not match the registered client");
+			return;
+		}
+
+		PendingDelivery pendingDelivery = PENDING_DELIVERIES.get(acknowledgement.getEventId());
+		if (pendingDelivery == null || !pendingDelivery.acknowledge(sender.id)) {
+			System.err.println("Ignored duplicate, unexpected, or late acknowledgement for event "
+					+ acknowledgement.getEventId() + " from " + sender.id);
 		}
 	}
 
@@ -240,5 +317,9 @@ public final class IscoTServer {
 
 	private static void reject(Socket socket, String reason) {
 		System.err.println("Rejected client " + socket.getRemoteSocketAddress() + ": " + reason);
+	}
+
+	private static void reject(ConnectedClient client, String reason) {
+		System.err.println("Rejected message from client " + client.id + ": " + reason);
 	}
 }

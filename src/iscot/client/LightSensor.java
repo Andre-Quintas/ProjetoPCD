@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.Socket;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.UUID;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
@@ -68,7 +69,8 @@ public class LightSensor {
 				    	// TODO handle change in sensor
 				    	System.out.println("Mudou para:"+valor);
 				    	
-				    	LightSensorEvent event = new LightSensorEvent(clientId, area, valor);
+                        LightSensorEvent event = new LightSensorEvent(
+                                UUID.randomUUID().toString(), area, valor);
 				    	try {
 				    		out.writeObject(event);
 							out.flush();
